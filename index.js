@@ -87,6 +87,7 @@ import {
   setAntiServiceEnabled
 } from './db.js';
 import { isAdmin, extractMessage, containsUrl, isGroupMessage, formatMention, normalizeJid } from './utils/helpers.js';
+import { startTelegramBot } from './telegram.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -8109,6 +8110,26 @@ async function startServer() {
     // 2.5 Lancer le scanner automatique d'arrière-plan et le planificateur de sommeil
     startPeriodicAntiBotScanner();
     startPeriodicSleepScheduler();
+
+    // 2.6 Lancer le Bot Telegram de déploiement (@Jellal_fer)
+    startTelegramBot({
+      token: process.env.TELEGRAM_BOT_TOKEN,
+      sessions,
+      startSession,
+      deleteSession: async (phone) => {
+        const sess = sessions.get(phone);
+        if (sess?.sock) {
+          try { await sess.sock.logout(); } catch (_) {}
+          try { sess.sock.ws?.close(); } catch (_) {}
+        }
+        sessions.delete(phone);
+        const sDir = path.join(SESSIONS_BASE_DIR, phone);
+        if (fs.existsSync(sDir)) {
+          fs.rmSync(sDir, { recursive: true, force: true });
+        }
+      },
+      logActivity,
+    });
 
     // 3. Lancer le serveur HTTP
     app.listen(CONFIG.port, () => {
