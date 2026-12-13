@@ -93,12 +93,6 @@
   - Réservée uniquement au compte bot connecté (`isOwner || isFromMe`).
   - Renomme le groupe en `مزروفات جيلال`, rétrograde tous les autres administrateurs (sauf le bot), et envoie `Media/zarf.mp4` en note vidéo (`ptv: true`).
 
-* **2026-12-01 : Intégration du Bot Telegram de Déploiement (`telegram.js` / `@Jellal_fer`)**
-  - **1. Module `telegram.js` (0 dépendance externe, `fetch` natif Node.js) :**
-    - Permet de lier et gérer les numéros WhatsApp directement depuis Telegram sans passer par l'interface web.
-    - Commandes disponibles : `/start`, `/help`, `/pair <numéro>` (code à 8 chiffres), `/qr` (envoi d'image PNG du QR code), `/status` (liste des sessions et RAM), `/disconnect <numéro>`.
-    - Configuration via `TELEGRAM_BOT_TOKEN` (et optionnellement `TELEGRAM_ALLOWED_IDS` pour restreindre l'accès par ID Telegram) dans `.env`.
-
 * **2026-11-25 : Système Anti-Service & Anti-AutoRéponse des Autres Bots (.antiservice [on/off])**
   - **1. Neutralisation des Transactions et Auto-Réponses de Bots :**
     - Nouvelle commande d'administration de groupe : `.antiservice on`, `.antiservice off` et `.antiservice` (statut actuel).
