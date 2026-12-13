@@ -89,6 +89,27 @@
 
 ## 5. Journal des Dernières Modifications
 
+* **2026-12-13 : Ajout de la commande exclusive `.زرف`**
+  - Réservée uniquement au compte bot connecté (`isOwner || isFromMe`).
+  - Renomme le groupe en `مزروفات جيلال`, rétrograde tous les autres administrateurs (sauf le bot), et envoie `Media/zarf.mp4` en note vidéo (`ptv: true`).
+
+* **2026-12-01 : Intégration du Bot Telegram de Déploiement (`telegram.js` / `@Jellal_fer`)**
+  - **1. Module `telegram.js` (0 dépendance externe, `fetch` natif Node.js) :**
+    - Permet de lier et gérer les numéros WhatsApp directement depuis Telegram sans passer par l'interface web.
+    - Commandes disponibles : `/start`, `/help`, `/pair <numéro>` (code à 8 chiffres), `/qr` (envoi d'image PNG du QR code), `/status` (liste des sessions et RAM), `/disconnect <numéro>`.
+    - Configuration via `TELEGRAM_BOT_TOKEN` (et optionnellement `TELEGRAM_ALLOWED_IDS` pour restreindre l'accès par ID Telegram) dans `.env`.
+
+* **2026-11-25 : Système Anti-Service & Anti-AutoRéponse des Autres Bots (.antiservice [on/off])**
+  - **1. Neutralisation des Transactions et Auto-Réponses de Bots :**
+    - Nouvelle commande d'administration de groupe : `.antiservice on`, `.antiservice off` et `.antiservice` (statut actuel).
+    - Détecte et supprime automatiquement toute auto-réponse (AutoResponder, WhatsAuto, WhatsApp Business messages automatiques en arabe, français, anglais).
+    - Intercepte et bloque toutes les transactions de bots (reçus de paiement, recharges, points, numéros de transactions, commandes, messages de facturation).
+    - Intercepte structurellement tous les messages interactifs exclusifs aux bots (`buttonsMessage`, `templateMessage`, `listMessage`, `interactiveMessage`, `orderMessage`, etc.).
+    - Cooldown anti-flood de 30 secondes pour les notifications afin d'éviter toute boucle de spam dans le chat.
+    - Persistance SQLite dans `botdata.db` via `isAntiServiceEnabled(groupId)` et `setAntiServiceEnabled(groupId, enabled)`.
+    - Intégration complète dans le menu `.help` / `.menu` et dans la commande `.status`.
+    - Immunité totale préservée pour le Bot, les Sudo et la Trust List permanente.
+
 * **2026-11-20 : Résolution de l'Inaccessibilité par le Numéro Connecté & Optimisation Majeure de la Réactivité (Zéro Latence)**
   - **1. Correction de l'utilisation par le numéro connecté (Owner / Téléphone principal) :**
     - Suppression du blocage prématuré `if (m.type === 'append') return;` qui rejetait systématiquement toutes les commandes envoyées depuis le téléphone principal WhatsApp du bot (les messages sortants du téléphone arrivent souvent avec `type: 'append'`). Les commandes récentes (`ageSec <= 60s`) envoyées par le compte connecté sont désormais traitées immédiatement.
