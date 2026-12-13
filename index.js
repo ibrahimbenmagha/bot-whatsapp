@@ -16,7 +16,8 @@ import makeWASocket, {
   USyncQuery, 
   USyncUser,
   makeCacheableSignalKeyStore,
-  downloadContentFromMessage 
+  downloadContentFromMessage,
+  fetchLatestBaileysVersion
 } from '@whiskeysockets/baileys';
 import { exec } from 'child_process';
 import util from 'util';
@@ -413,16 +414,41 @@ function wrapSocketForAntiBan(sock, phone) {
   };
 }
 
+let cachedWaVersion = null;
+let cachedWaVersionTime = 0;
+
+async function getLatestWaVersionCached() {
+  const now = Date.now();
+  if (cachedWaVersion && now - cachedWaVersionTime < 3600000) {
+    return cachedWaVersion;
+  }
+  try {
+    const res = await Promise.race([
+      fetchLatestBaileysVersion(),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Version timeout')), 3000)),
+    ]);
+    if (res?.version && Array.isArray(res.version)) {
+      cachedWaVersion = res.version;
+      cachedWaVersionTime = now;
+      return cachedWaVersion;
+    }
+  } catch (_) {}
+  return cachedWaVersion || undefined;
+}
+
 /**
  * Démarrer ou connecter une session WhatsApp pour un numéro donné (ou session QR temporaire)
  */
 async function startSession(phone, options = {}) {
-  const { isNewPairing = false, isQrMode = false } = options;
+  const {
+    isNewPairing = false,
+    isQrMode = false,
+    pairingResolve = null,
+    pairingReject = null,
+    qrResolve = null,
+    qrReject = null,
+  } = options;
   const sessionDir = path.join(SESSIONS_BASE_DIR, phone);
-
-  if (!fs.existsSync(sessionDir)) {
-    fs.mkdirSync(sessionDir, { recursive: true });
-  }
 
   // Fermer la socket précédente si elle existait déjà
   const existingSession = sessions.get(phone);
@@ -431,6 +457,17 @@ async function startSession(phone, options = {}) {
       existingSession.sock.ev.removeAllListeners();
       existingSession.sock.ws?.close();
     } catch (_) {}
+  }
+
+  // Lors d'un nouveau jumelage par code, purger d'éventuels anciens fichiers de session corrompus
+  if (isNewPairing && !isQrMode && (!existingSession || existingSession.status !== 'connected')) {
+    if (fs.existsSync(sessionDir)) {
+      try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+
+  if (!fs.existsSync(sessionDir)) {
+    fs.mkdirSync(sessionDir, { recursive: true });
   }
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
@@ -447,10 +484,10 @@ async function startSession(phone, options = {}) {
     connectedAt: existingSession?.connectedAt || null,
     user: existingSession?.user || null,
     name: state?.creds?.me?.name || 'Bot WhatsApp',
-    pairingResolve: null,
-    pairingReject: null,
-    qrResolve: null,
-    qrReject: null,
+    pairingResolve,
+    pairingReject,
+    qrResolve,
+    qrReject,
     connectionAttempts: 0,
   };
 
@@ -459,7 +496,10 @@ async function startSession(phone, options = {}) {
   const displayName = phone.startsWith('qr_') ? phone : `+${phone}`;
   logActivity(`[${displayName}] Initialisation de la socket Baileys...`);
 
+  const waVersion = await getLatestWaVersionCached();
+
   const sock = makeWASocket({
+    ...(waVersion ? { version: waVersion } : {}),
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, logger),
@@ -707,6 +747,11 @@ async function handleSessionConnectionUpdate(phone, update, isNewPairing) {
           startSession(phone, { isNewPairing: false, isQrMode: true }).catch(() => {});
         }, 1000);
       } else {
+        if (session.qrReject) {
+          session.qrReject(new Error(`Connexion WhatsApp fermée (code ${statusCode || 'inconnu'}). Réessayez.`));
+          session.qrResolve = null;
+          session.qrReject = null;
+        }
         const sDir = path.join(SESSIONS_BASE_DIR, phone);
         if (fs.existsSync(sDir) && !session.authState?.creds?.registered) {
           try { fs.rmSync(sDir, { recursive: true, force: true }); } catch (_) {}
@@ -752,6 +797,11 @@ async function handleSessionConnectionUpdate(phone, update, isNewPairing) {
     } else if (session.status === 'awaiting_code') {
       logActivity(`[+${phone}] En attente de saisie du code sur le téléphone...`);
     } else {
+      if (session.pairingReject) {
+        session.pairingReject(new Error(`فشل الاتصال بواتساب (code ${statusCode || 'inconnu'}): ${errorMsg || 'Connexion fermée'}`));
+        session.pairingResolve = null;
+        session.pairingReject = null;
+      }
       session.status = 'disconnected';
       broadcastSSE({ type: 'session_update', phone, status: 'disconnected' });
     }
@@ -7390,22 +7440,27 @@ async function requestPairingCodeForPhone(phoneNumber) {
 
   logActivity(`[PairingCode] Demande de liaison pour le numéro +${cleanPhone}...`);
 
-  // Démarrer la session pour ce numéro spécifique
-  const session = await startSession(cleanPhone, { isNewPairing: true });
-
-  // Créer la Promise pour attendre le code
+  let pairingResolveFn = null;
+  let pairingRejectFn = null;
   const pairingPromise = new Promise((resolve, reject) => {
-    session.pairingResolve = resolve;
-    session.pairingReject = reject;
-
-    setTimeout(() => {
-      if (session.pairingReject) {
-        reject(new Error('انتهت مهلة الانتظار (30 ثانية) للحصول على كود الربط من واتساب.'));
-        session.pairingResolve = null;
-        session.pairingReject = null;
-      }
-    }, 30000);
+    pairingResolveFn = resolve;
+    pairingRejectFn = reject;
   });
+
+  // Démarrer la session pour ce numéro spécifique avec les callbacks déjà attachés (zéro race condition)
+  const session = await startSession(cleanPhone, {
+    isNewPairing: true,
+    pairingResolve: pairingResolveFn,
+    pairingReject: pairingRejectFn,
+  });
+
+  const timeoutTimer = setTimeout(() => {
+    if (session.pairingReject) {
+      session.pairingReject(new Error('انتهت مهلة الانتظار (30 ثانية) للحصول على كود الربط من واتساب.'));
+      session.pairingResolve = null;
+      session.pairingReject = null;
+    }
+  }, 30000);
 
   // Fallback direct après 3.5 secondes si l'événement QR n'a pas encore déclenché
   const fallbackTimer = setTimeout(async () => {
@@ -7430,9 +7485,11 @@ async function requestPairingCodeForPhone(phoneNumber) {
 
   try {
     const code = await pairingPromise;
+    clearTimeout(timeoutTimer);
     clearTimeout(fallbackTimer);
     return { success: true, code, phone: cleanPhone };
   } catch (err) {
+    clearTimeout(timeoutTimer);
     clearTimeout(fallbackTimer);
     throw err;
   }
@@ -7791,22 +7848,34 @@ app.post('/api/qr', async (req, res) => {
     activeQrSessionId = tempId;
     logActivity(`[${tempId}] Demande de connexion par QR Code...`);
 
-    const session = await startSession(tempId, { isNewPairing: true, isQrMode: true });
-
+    let qrResolveFn = null;
+    let qrRejectFn = null;
     const qrPromise = new Promise((resolve, reject) => {
-      session.qrResolve = resolve;
-      session.qrReject = reject;
-
-      setTimeout(() => {
-        if (session.qrReject) {
-          reject(new Error('Délai dépassé (35s) pour obtenir le QR Code WhatsApp.'));
-          session.qrResolve = null;
-          session.qrReject = null;
-        }
-      }, 35000);
+      qrResolveFn = resolve;
+      qrRejectFn = reject;
     });
 
-    const qrDataUrl = await qrPromise;
+    const session = await startSession(tempId, {
+      isNewPairing: true,
+      isQrMode: true,
+      qrResolve: qrResolveFn,
+      qrReject: qrRejectFn,
+    });
+
+    const qrTimeout = setTimeout(() => {
+      if (session.qrReject) {
+        session.qrReject(new Error('Délai dépassé (35s) pour obtenir le QR Code WhatsApp.'));
+        session.qrResolve = null;
+        session.qrReject = null;
+      }
+    }, 35000);
+
+    let qrDataUrl;
+    try {
+      qrDataUrl = await qrPromise;
+    } finally {
+      clearTimeout(qrTimeout);
+    }
 
     res.json({
       success: true,

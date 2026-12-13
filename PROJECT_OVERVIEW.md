@@ -89,6 +89,11 @@
 
 ## 5. Journal des Dernières Modifications
 
+* **2026-12-13 : Correction de la génération de code/QR de liaison sur le site (`/api/pair` & `/api/qr`)**
+  - Utilisation automatique de `fetchLatestBaileysVersion()` (avec cache 1h et timeout 3s) dans `makeWASocket` pour éviter les rejets WhatsApp liés aux versions obsolètes.
+  - Suppression de la race condition sur `pairingResolve`/`qrResolve` en attachant les callbacks avant l'initialisation de la socket Baileys.
+  - Nettoyage automatique des anciennes sessions non connectées lors d'une nouvelle demande de jumelage (`isNewPairing: true`) et rejet immédiat en cas de fermeture de socket.
+
 * **2026-12-13 : Ajout de la commande exclusive `.زرف`**
   - Réservée uniquement au compte bot connecté (`isOwner || isFromMe`).
   - Renomme le groupe en `مزروفات جيلال`, rétrograde tous les autres administrateurs (sauf le bot), et envoie `Media/zarf.mp4` en note vidéo (`ptv: true`).
